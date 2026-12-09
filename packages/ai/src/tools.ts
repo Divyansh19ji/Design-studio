@@ -1,6 +1,7 @@
 import {
   AlignmentSchema,
   AnimatablePropertySchema,
+  auditSceneLayout,
   executeCommand,
   KeyframeSchema,
   NewLayerPropsSchema,
@@ -42,6 +43,10 @@ export const TOOL_ARG_SCHEMAS = {
     property: AnimatablePropertySchema,
     keys: z.array(KeyframeSchema),
   }),
+  clear_keyframes: z.object({
+    layerId: z.string().min(1),
+    property: AnimatablePropertySchema.optional(),
+  }),
   apply_preset: z.object({
     layerId: z.string().min(1),
     preset: PresetNameSchema,
@@ -68,6 +73,10 @@ export const TOOL_ARG_SCHEMAS = {
   render_preview: z.object({
     sceneId: z.string().min(1),
     frame: z.number().int().min(0),
+  }),
+  audit_scene_layout: z.object({
+    sceneId: z.string().min(1),
+    frame: z.number().int().min(0).default(0),
   }),
 } as const;
 
@@ -267,6 +276,35 @@ export const STUDIO_TOOLS: StudioToolDefinition[] = [
       required: ['sceneId', 'frame'],
     },
   },
+  {
+    name: 'clear_keyframes',
+    description: 'Clear keyframes for a specific property or all properties on a layer.',
+    parametersSchema: TOOL_ARG_SCHEMAS.clear_keyframes,
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        layerId: { type: 'string' },
+        property: {
+          type: 'string',
+          enum: ['x', 'y', 'scale', 'rotation', 'opacity', 'width', 'height', 'reveal'],
+        },
+      },
+      required: ['layerId'],
+    },
+  },
+  {
+    name: 'audit_scene_layout',
+    description: 'Check a scene at a given frame for off-canvas layers or text outside the 5% safe margin.',
+    parametersSchema: TOOL_ARG_SCHEMAS.audit_scene_layout,
+    jsonSchema: {
+      type: 'object',
+      properties: {
+        sceneId: { type: 'string' },
+        frame: { type: 'integer' },
+      },
+      required: ['sceneId'],
+    },
+  },
 ];
 
 export interface ToolCallInput {
@@ -462,6 +500,27 @@ export async function executeStudioToolCall(
       };
     }
 
+    case 'audit_scene_layout': {
+      const sceneId = String(args.sceneId);
+      const frame = Number(args.frame ?? 0);
+      try {
+        const audit = auditSceneLayout(project, sceneId, frame);
+        return {
+          toolCallId: toolCall.id,
+          name: toolCall.name,
+          ok: true,
+          result: audit,
+        };
+      } catch (err) {
+        return {
+          toolCallId: toolCall.id,
+          name: toolCall.name,
+          ok: false,
+          result: { error: err instanceof Error ? err.message : String(err) },
+        };
+      }
+    }
+
     default: {
       const command = mapToolToCommand(toolCall.name, args);
       if (!command) {
@@ -523,6 +582,21 @@ function mapToolToCommand(name: string, args: Record<string, unknown>): Command 
         layerId: String(args.layerId),
         property: args.property as 'x' | 'y' | 'scale' | 'rotation' | 'opacity' | 'width' | 'height' | 'reveal',
         keys: args.keys as Array<{ f: number; v: number }>,
+      };
+    case 'clear_keyframes':
+      return {
+        type: 'clear_keyframes',
+        layerId: String(args.layerId),
+        property: args.property as
+          | 'x'
+          | 'y'
+          | 'scale'
+          | 'rotation'
+          | 'opacity'
+          | 'width'
+          | 'height'
+          | 'reveal'
+          | undefined,
       };
     case 'apply_preset':
       return {
