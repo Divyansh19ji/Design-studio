@@ -710,6 +710,12 @@ function createLocalPlannerAdapter(config: AdapterConfig): LLMAdapter {
             name: 'delete_layer',
             args: { layerId: targetId },
           });
+        } else if (/\b(clear|remove)\s+(?:all\s+)?(keyframes|animation)\b/.test(lower)) {
+          plannedCalls.push({
+            id: nextId(),
+            name: 'clear_keyframes',
+            args: { layerId: targetId },
+          });
         } else if (/\bsplit\b/.test(lower)) {
           plannedCalls.push({
             id: nextId(),
