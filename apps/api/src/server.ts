@@ -9,7 +9,7 @@ import {
   type AdapterMessage,
   type LLMProvider,
 } from '@studio/ai';
-import { createEmptyProject, ProjectSchema, upgradeProject, type Project } from '@studio/core';
+import { createEmptyProject, ProjectSchema, STUDIO_TEMPLATES, upgradeProject, type Project } from '@studio/core';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -146,6 +146,18 @@ export async function buildServer(options: ServerOptions = {}): Promise<FastifyI
           defaultModel: DEFAULT_MODELS.ollama,
         },
       },
+    };
+  });
+
+  app.get('/api/templates', async () => {
+    return {
+      templates: STUDIO_TEMPLATES.map((t) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        size: t.project.size,
+        fps: t.project.fps,
+      })),
     };
   });
 
