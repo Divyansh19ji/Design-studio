@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   Lock,
   Minus,
+  Search,
   Shapes,
   Square,
   Star,
@@ -22,7 +23,7 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useStudioStore } from '../store/studioStore';
 
 function LayerRow({
@@ -151,6 +152,7 @@ export function LeftPanel() {
   const uploadAssetFile = useStudioStore((s) => s.uploadAssetFile);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [layerQuery, setLayerQuery] = useState('');
   const activeScene = project.scenes.find((s) => s.id === activeSceneId) ?? project.scenes[0];
 
   const allAssets = {
@@ -475,28 +477,51 @@ export function LeftPanel() {
             </div>
           </div>
 
+          <div className="relative mb-2 shrink-0">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={layerQuery}
+              onChange={(e) => setLayerQuery(e.target.value)}
+              placeholder="Filter layers..."
+              className="w-full pl-7 pr-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 outline-none focus:border-sky-500"
+            />
+          </div>
+
           <div className="flex-1 overflow-y-auto space-y-0.5">
             {activeScene.layers.length === 0 ? (
               <div className="text-xs text-slate-500 text-center py-8">
                 No layers yet. Add text, shapes, or ask the AI assistant!
               </div>
             ) : (
-              [...activeScene.layers].reverse().map((layer, revIdx) => {
-                const realIdx = activeScene.layers.length - 1 - revIdx;
-                return (
-                  <LayerRow
-                    key={layer.id}
-                    layer={layer}
-                    depth={0}
-                    index={realIdx}
-                    siblingCount={activeScene.layers.length}
-                    sceneId={activeScene.id}
-                    selectedIds={selectedLayerIds}
-                    onSelect={(id) => setSelectedLayers([id])}
-                    onToggleSelect={toggleLayerSelection}
-                  />
-                );
-              })
+              [...activeScene.layers]
+                .reverse()
+                .filter((l) => {
+                  const q = layerQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (l.name ?? '').toLowerCase().includes(q) ||
+                    l.type.toLowerCase().includes(q) ||
+                    l.id.toLowerCase().includes(q) ||
+                    (l.type === 'text' && l.text.toLowerCase().includes(q))
+                  );
+                })
+                .map((layer, revIdx) => {
+                  const realIdx = activeScene.layers.findIndex((x) => x.id === layer.id);
+                  return (
+                    <LayerRow
+                      key={layer.id}
+                      layer={layer}
+                      depth={0}
+                      index={realIdx >= 0 ? realIdx : revIdx}
+                      siblingCount={activeScene.layers.length}
+                      sceneId={activeScene.id}
+                      selectedIds={selectedLayerIds}
+                      onSelect={(id) => setSelectedLayers([id])}
+                      onToggleSelect={toggleLayerSelection}
+                    />
+                  );
+                })
             )}
           </div>
         </Tabs.Content>
