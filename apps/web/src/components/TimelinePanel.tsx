@@ -34,6 +34,7 @@ export function TimelinePanel() {
   const dispatchCommand = useStudioStore((s) => s.dispatchCommand);
 
   const [pxPerFrame, setPxPerFrame] = useState(5);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const rulerRef = useRef<HTMLDivElement | null>(null);
 
   const activeScene = project.scenes.find((s) => s.id === activeSceneId) ?? project.scenes[0];
@@ -42,7 +43,7 @@ export function TimelinePanel() {
   // Frame-accurate playback loop
   useEffect(() => {
     if (!isPlaying) return;
-    const frameMs = 1000 / project.fps;
+    const frameMs = 1000 / (project.fps * playbackSpeed);
     let rafId = 0;
     let lastTime = performance.now();
     let acc = 0;
@@ -74,7 +75,7 @@ export function TimelinePanel() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, project.fps]);
+  }, [isPlaying, project.fps, playbackSpeed]);
 
   const scrubFromClientX = (clientX: number) => {
     const el = rulerRef.current;
@@ -164,6 +165,17 @@ export function TimelinePanel() {
         </div>
 
         <div className="flex items-center gap-3 text-xs">
+          <select
+            aria-label="Playback speed"
+            value={playbackSpeed}
+            onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
+            className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[11px] text-slate-300 outline-none"
+          >
+            <option value={0.5}>0.5x</option>
+            <option value={1}>1x</option>
+            <option value={2}>2x</option>
+          </select>
+
           <button
             type="button"
             disabled={selectedLayerIds.length !== 1}
@@ -269,11 +281,41 @@ export function TimelinePanel() {
 
               return (
                 <div key={layer.id} className="h-8 border-b border-slate-800/70 relative flex items-center">
-                  {/* Clip bar */}
+                  {/* Clip bar (draggable horizontally to shift start/end) */}
                   <div
-                    onClick={() => setSelectedLayers([layer.id])}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setSelectedLayers([layer.id]);
+                      const startClientX = e.clientX;
+                      const origStart = layer.start;
+                      const origEnd = layer.end;
+                      const clipLen = origEnd - origStart;
+                      let movedFrames = 0;
+
+                      const onMove = (ev: MouseEvent) => {
+                        movedFrames = Math.round((ev.clientX - startClientX) / pxPerFrame);
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                        if (movedFrames !== 0) {
+                          const nextStart = Math.max(0, origStart + movedFrames);
+                          const nextEnd = nextStart + clipLen;
+                          dispatchCommand(
+                            {
+                              type: 'update_layer',
+                              layerId: layer.id,
+                              props: { start: nextStart, end: nextEnd },
+                            },
+                            `Shift clip "${layer.name ?? layer.id}"`,
+                          );
+                        }
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
                     style={{ left: leftPx, width: widthPx }}
-                    className={`absolute h-5 rounded flex items-center px-2 text-[11px] truncate cursor-pointer border transition ${
+                    className={`absolute h-5 rounded flex items-center px-2 text-[11px] truncate cursor-grab active:cursor-grabbing border transition ${
                       isSelected
                         ? 'bg-sky-600/35 border-sky-400 text-sky-100'
                         : 'bg-indigo-600/25 border-indigo-500/40 text-slate-200 hover:bg-indigo-600/35'
