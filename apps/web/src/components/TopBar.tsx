@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useStudioStore } from '../store/studioStore';
+import { ShortcutsDialog } from './ShortcutsDialog';
 
 const SIZE_PRESETS = [
   { label: '1920 × 1080 (16:9 HD)', w: 1920, h: 1080 },
@@ -236,9 +237,11 @@ export function TopBar() {
         )}
       </div>
 
-      {/* Right: Save, Load, Export */}
+      {/* Right: Save, Load, Export, Help */}
       <div className="flex items-center gap-2 shrink-0">
         {serverStatusMsg && <span className="text-xs text-sky-400 animate-pulse">{serverStatusMsg}</span>}
+
+        <ShortcutsDialog />
 
         <button
           type="button"
