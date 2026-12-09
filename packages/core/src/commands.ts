@@ -133,6 +133,11 @@ export const BaseCommandSchema = z.discriminatedUnion('type', [
     keys: z.array(KeyframeSchema),
   }),
   z.object({
+    type: z.literal('clear_keyframes'),
+    layerId: z.string().min(1),
+    property: AnimatablePropertySchema.optional(),
+  }),
+  z.object({
     type: z.literal('apply_preset'),
     layerId: z.string().min(1),
     preset: PresetNameSchema,
@@ -581,6 +586,24 @@ function applySingleCommand(draft: Project, cmd: Command, createdIds: string[], 
         layer.keyframes[cmd.property] = sortKeyframes(cmd.keys);
       }
       summaries.push(`Set ${cmd.keys.length} keyframe(s) on "${layer.name ?? layer.id}".${cmd.property}`);
+      return;
+    }
+
+    case 'clear_keyframes': {
+      const found = findLayerInProject(draft, cmd.layerId);
+      if (!found) throw new Error(`Layer not found: ${cmd.layerId}`);
+      const { layer } = found;
+      if (layer.keyframes) {
+        if (cmd.property) {
+          delete layer.keyframes[cmd.property];
+          summaries.push(`Cleared "${cmd.property}" keyframes on "${layer.name ?? layer.id}"`);
+        } else {
+          delete layer.keyframes;
+          summaries.push(`Cleared all keyframes on "${layer.name ?? layer.id}"`);
+        }
+      } else {
+        summaries.push(`No keyframes to clear on "${layer.name ?? layer.id}"`);
+      }
       return;
     }
 
