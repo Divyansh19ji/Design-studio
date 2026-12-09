@@ -1,6 +1,7 @@
 import * as Tabs from '@radix-ui/react-tabs';
 import type { LLMProvider } from '@studio/ai';
 import {
+  auditSceneLayout,
   evaluateLayerAtFrame,
   findLayerInProject,
   type AnimatableProperty,
@@ -8,6 +9,7 @@ import {
   type PresetName,
 } from '@studio/core';
 import {
+  AlertTriangle,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
@@ -93,6 +95,8 @@ export function RightPanel() {
   const found = primarySelectedId ? findLayerInProject(project, primarySelectedId) : null;
   const layer = found?.layer ?? null;
   const evalState = layer ? evaluateLayerAtFrame(layer, currentFrame) : null;
+  const layoutAudit = auditSceneLayout(project, activeSceneId, currentFrame);
+  const selectedIssues = layer ? layoutAudit.issues.filter((i) => i.layerId === layer.id) : [];
 
   const toggleKeyframe = (prop: AnimatableProperty, currentValue: number) => {
     if (!layer) return;
@@ -519,9 +523,20 @@ export function RightPanel() {
 
               {/* Motion Presets */}
               <section className="space-y-2 border-t border-slate-800 pt-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <Wand2 className="w-3.5 h-3.5 text-amber-400" />
-                  Motion Presets
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+                    Motion Presets
+                  </div>
+                  {layer.keyframes && Object.keys(layer.keyframes).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => dispatchCommand({ type: 'clear_keyframes', layerId: layer.id })}
+                      className="text-[10px] text-rose-400 hover:text-rose-300"
+                    >
+                      Clear All
+                    </button>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {(['fade', 'slide', 'pop', 'typewriter'] as const).map((preset) => (
@@ -536,6 +551,20 @@ export function RightPanel() {
                   ))}
                 </div>
               </section>
+
+              {selectedIssues.length > 0 && (
+                <section className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Layout Check
+                  </div>
+                  {selectedIssues.map((issue, idx) => (
+                    <p key={idx} className="text-[11px] text-amber-200/90">
+                      {issue.reason}
+                    </p>
+                  ))}
+                </section>
+              )}
             </>
           )}
         </Tabs.Content>
