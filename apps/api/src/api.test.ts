@@ -71,4 +71,18 @@ describe('@studio/api', () => {
     expect(body.project.scenes[0].layers).toHaveLength(1);
     expect(body.patches.length).toBeGreaterThan(0);
   });
+
+  it('lists starter templates and deletes projects cleanly', async () => {
+    const tplRes = await app.inject({ method: 'GET', url: '/api/templates' });
+    expect(tplRes.statusCode).toBe(200);
+    expect(tplRes.json().templates.length).toBeGreaterThanOrEqual(3);
+
+    const project = createEmptyProject('Delete Test');
+    await app.inject({ method: 'POST', url: '/api/projects', payload: { project } });
+    const delRes = await app.inject({ method: 'DELETE', url: `/api/projects/${project.id}` });
+    expect(delRes.statusCode).toBe(200);
+
+    const missingRes = await app.inject({ method: 'GET', url: `/api/projects/${project.id}` });
+    expect(missingRes.statusCode).toBe(404);
+  });
 });
