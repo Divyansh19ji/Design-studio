@@ -58,4 +58,60 @@ describe('@studio/ai', () => {
       expect(restoredTitle.style.size).toBe(60);
     }
   });
+
+  it('caps render_preview loops at 3 rounds and feeds Zod validation errors back', async () => {
+    const project = createEmptyProject();
+    let step = 0;
+    const mockAdapter = {
+      provider: 'local' as const,
+      model: 'mock',
+      async generate() {
+        step++;
+        if (step === 1) {
+          // Invalid tool call first (missing sceneId)
+          return {
+            text: '',
+            toolCalls: [{ id: 'bad_1', name: 'get_scene', args: {} }],
+          };
+        }
+        if (step <= 5) {
+          return {
+            text: '',
+            toolCalls: [{ id: `prev_${step}`, name: 'render_preview', args: { sceneId: 's1', frame: 0 } }],
+          };
+        }
+        return { text: 'Finished preview checks.', toolCalls: [] };
+      },
+    };
+
+    const turn = await runAgentTurn({
+      adapter: mockAdapter,
+      project,
+      activeSceneId: 's1',
+      selectedLayerIds: [],
+      currentFrame: 0,
+      userMessage: 'Check previews',
+      maxRounds: 6,
+    });
+
+    expect(turn.toolTrace[0].ok).toBe(false);
+    expect(turn.previews).toHaveLength(3);
+    expect(turn.toolTrace.some((t) => t.call.name === 'render_preview' && !t.ok)).toBe(true);
+  });
+
+  it('builds a multi-layer hero layout with local planner', async () => {
+    const project = createEmptyProject();
+    const adapter = createLLMAdapter({ provider: 'local' });
+    const turn = await runAgentTurn({
+      adapter,
+      project,
+      activeSceneId: 's1',
+      selectedLayerIds: [],
+      currentFrame: 0,
+      userMessage: 'Create a hero layout saying "Winter Launch"',
+    });
+
+    expect(turn.project.scenes[0].layers.length).toBeGreaterThanOrEqual(2);
+    expect(turn.commandsApplied.some((c) => c.type === 'apply_preset')).toBe(true);
+  });
 });
