@@ -1,4 +1,4 @@
-import { evaluateLayerAtFrame } from './interpolation.js';
+import { evaluateLayerWorldState, type EvaluatedLayerState } from './interpolation.js';
 import { getLayerBounds, type Layer, type Project } from './schema.js';
 
 export interface LayoutIssue {
@@ -15,15 +15,50 @@ export interface SceneLayoutAudit {
   issues: LayoutIssue[];
 }
 
-function collectActiveLayers(layers: Layer[]): Layer[] {
-  const list: Layer[] = [];
-  for (const l of layers) {
-    list.push(l);
-    if (l.type === 'group') {
-      list.push(...collectActiveLayers(l.children));
+function getRotatedBounds(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rotationDeg: number,
+): { left: number; top: number; right: number; bottom: number } {
+  if (!rotationDeg) {
+    return { left: x, top: y, right: x + w, bottom: y + h };
+  }
+  const rad = (rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [
+    [0, 0],
+    [w, 0],
+    [w, h],
+    [0, h],
+  ].map(([cx, cy]) => ({
+    px: x + cx * cos - cy * sin,
+    py: y + cx * sin + cy * cos,
+  }));
+  return {
+    left: Math.min(...corners.map((c) => c.px)),
+    top: Math.min(...corners.map((c) => c.py)),
+    right: Math.max(...corners.map((c) => c.px)),
+    bottom: Math.max(...corners.map((c) => c.py)),
+  };
+}
+
+function collectWorldEntries(
+  layers: Layer[],
+  frame: number,
+  parentState?: EvaluatedLayerState,
+): Array<{ layer: Layer; state: EvaluatedLayerState }> {
+  const result: Array<{ layer: Layer; state: EvaluatedLayerState }> = [];
+  for (const layer of layers) {
+    const world = evaluateLayerWorldState(layer, frame, parentState);
+    result.push({ layer, state: world });
+    if (layer.type === 'group') {
+      result.push(...collectWorldEntries(layer.children, frame, world));
     }
   }
-  return list;
+  return result;
 }
 
 export function auditSceneLayout(project: Project, sceneId: string, frame = 0): SceneLayoutAudit {
@@ -38,20 +73,15 @@ export function auditSceneLayout(project: Project, sceneId: string, frame = 0): 
   const safeH = project.size.h - safeY * 2;
 
   const issues: LayoutIssue[] = [];
-  const flat = collectActiveLayers(scene.layers);
+  const entries = collectWorldEntries(scene.layers, frame);
 
-  for (const layer of flat) {
-    if (layer.type === 'audio') continue;
-    const state = evaluateLayerAtFrame(layer, frame);
-    if (!state.active) continue;
+  for (const { layer, state } of entries) {
+    if (layer.type === 'audio' || layer.type === 'group' || !state.active) continue;
 
     const bounds = getLayerBounds(layer);
     const w = (state.width ?? bounds.width) * state.scale;
     const h = (state.height ?? bounds.height) * state.scale;
-    const left = state.x;
-    const top = state.y;
-    const right = left + w;
-    const bottom = top + h;
+    const { left, top, right, bottom } = getRotatedBounds(state.x, state.y, w, h, state.rotation);
     const label = layer.name || layer.id;
 
     if (right < 0 || bottom < 0 || left > project.size.w || top > project.size.h) {

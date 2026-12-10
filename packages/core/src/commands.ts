@@ -15,7 +15,9 @@ import {
   ProjectSizeSchema,
   ShapeStyleSchema,
   TextStyleSchema,
+  validateProjectInvariants,
   type GroupLayer,
+  type Keyframe,
   type Layer,
   type Project,
   type Scene,
@@ -148,6 +150,11 @@ export const BaseCommandSchema = z.discriminatedUnion('type', [
     layerId: z.string().min(1),
     frame: z.number().int().min(1),
     secondLayerId: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('shift_clip'),
+    layerId: z.string().min(1),
+    deltaFrames: z.number().int(),
   }),
   z.object({
     type: z.literal('add_scene'),
@@ -303,6 +310,13 @@ function buildLayerFromProps(
       if (!props.assetId) {
         throw new Error('Image layer requires props.assetId');
       }
+      const asset = project.assets[props.assetId];
+      if (!asset) {
+        throw new Error(`Asset not found: ${props.assetId}`);
+      }
+      if (asset.type !== 'image') {
+        throw new Error(`Asset "${props.assetId}" is type "${asset.type}", expected "image"`);
+      }
       return {
         ...base,
         type: 'image',
@@ -315,6 +329,13 @@ function buildLayerFromProps(
     case 'video': {
       if (!props.assetId) {
         throw new Error('Video layer requires props.assetId');
+      }
+      const asset = project.assets[props.assetId];
+      if (!asset) {
+        throw new Error(`Asset not found: ${props.assetId}`);
+      }
+      if (asset.type !== 'video') {
+        throw new Error(`Asset "${props.assetId}" is type "${asset.type}", expected "video"`);
       }
       return {
         ...base,
@@ -329,6 +350,13 @@ function buildLayerFromProps(
     case 'audio': {
       if (!props.assetId) {
         throw new Error('Audio layer requires props.assetId');
+      }
+      const asset = project.assets[props.assetId];
+      if (!asset) {
+        throw new Error(`Asset not found: ${props.assetId}`);
+      }
+      if (asset.type !== 'audio') {
+        throw new Error(`Asset "${props.assetId}" is type "${asset.type}", expected "audio"`);
       }
       return {
         ...base,
@@ -346,6 +374,37 @@ function buildLayerFromProps(
       };
     }
   }
+}
+
+function offsetPositionKeyframes(
+  keyframes: Layer['keyframes'],
+  dx: number,
+  dy: number,
+  scaleFactor = 1,
+): Layer['keyframes'] {
+  if (!keyframes) return undefined;
+  const next = { ...keyframes };
+  if (next.x) {
+    next.x = next.x.map((k: Keyframe) => ({ ...k, v: Math.round(k.v * scaleFactor + dx) }));
+  }
+  if (next.y) {
+    next.y = next.y.map((k: Keyframe) => ({ ...k, v: Math.round(k.v * scaleFactor + dy) }));
+  }
+  return next;
+}
+
+function shiftLayerKeyframesTime(keyframes: Layer['keyframes'], deltaFrames: number): Layer['keyframes'] {
+  if (!keyframes || deltaFrames === 0) return keyframes;
+  const next: NonNullable<Layer['keyframes']> = {};
+  for (const [prop, keys] of Object.entries(keyframes)) {
+    if (keys) {
+      next[prop as keyof NonNullable<Layer['keyframes']>] = keys.map((k) => ({
+        ...k,
+        f: Math.max(0, k.f + deltaFrames),
+      }));
+    }
+  }
+  return next;
 }
 
 function applySingleCommand(draft: Project, cmd: Command, createdIds: string[], summaries: string[]): void {
@@ -525,11 +584,15 @@ function applySingleCommand(draft: Project, cmd: Command, createdIds: string[], 
         maxEnd = Math.max(maxEnd, l.end);
       }
 
-      const groupChildren = selected.map((l) => ({
-        ...l,
-        x: l.x - minX,
-        y: l.y - minY,
-      }));
+      const groupChildren = selected.map((l) => {
+        const plain = isDraft(l) ? current(l) : l;
+        return {
+          ...structuredClone(plain),
+          x: plain.x - minX,
+          y: plain.y - minY,
+          keyframes: offsetPositionKeyframes(plain.keyframes, -minX, -minY, 1),
+        };
+      });
 
       const groupId = cmd.groupId ?? createId('group');
       const group: GroupLayer = {
@@ -560,14 +623,28 @@ function applySingleCommand(draft: Project, cmd: Command, createdIds: string[], 
       const idx = scene.layers.findIndex((l) => l.id === cmd.groupId && l.type === 'group');
       if (idx === -1) throw new Error(`Group not found: ${cmd.groupId}`);
       const group = scene.layers[idx] as GroupLayer;
-      const restored = group.children.map((child) => ({
-        ...child,
-        x: Math.round(group.x + child.x * group.scale),
-        y: Math.round(group.y + child.y * group.scale),
-        scale: Number((child.scale * group.scale).toFixed(3)),
-        rotation: child.rotation + group.rotation,
-        opacity: Number((child.opacity * group.opacity).toFixed(3)),
-      }));
+      const rad = (group.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const restored = group.children.map((child) => {
+        const plain = isDraft(child) ? current(child) : child;
+        const sx = plain.x * group.scale;
+        const sy = plain.y * group.scale;
+        const nextX = Math.round(group.x + sx * cos - sy * sin);
+        const nextY = Math.round(group.y + sx * sin + sy * cos);
+        return {
+          ...structuredClone(plain),
+          x: nextX,
+          y: nextY,
+          scale: Number((plain.scale * group.scale).toFixed(3)),
+          rotation: plain.rotation + group.rotation,
+          opacity: Number((plain.opacity * group.opacity).toFixed(3)),
+          keyframes:
+            group.rotation === 0
+              ? offsetPositionKeyframes(plain.keyframes, group.x, group.y, group.scale)
+              : plain.keyframes,
+        };
+      });
       scene.layers.splice(idx, 1, ...restored);
       summaries.push(`Ungrouped "${group.name ?? group.id}"`);
       return;
@@ -654,6 +731,23 @@ function applySingleCommand(draft: Project, cmd: Command, createdIds: string[], 
       return;
     }
 
+    case 'shift_clip': {
+      const found = findLayerInProject(draft, cmd.layerId);
+      if (!found) throw new Error(`Layer not found: ${cmd.layerId}`);
+      const { layer, scene } = found;
+      const clipLength = layer.end - layer.start;
+      const maxStart = Math.max(0, scene.duration - clipLength);
+      const clampedStart = Math.max(0, Math.min(maxStart, layer.start + cmd.deltaFrames));
+      const actualDelta = clampedStart - layer.start;
+      if (actualDelta !== 0) {
+        layer.start = clampedStart;
+        layer.end = clampedStart + clipLength;
+        layer.keyframes = shiftLayerKeyframesTime(layer.keyframes, actualDelta);
+      }
+      summaries.push(`Shifted "${layer.name ?? layer.id}" by ${actualDelta} frame(s)`);
+      return;
+    }
+
     case 'add_scene': {
       const id = cmd.sceneId ?? createId('scene');
       if (draft.scenes.some((s) => s.id === id)) {
@@ -729,6 +823,11 @@ export function executeCommand(project: Project, rawCommand: unknown): CommandRe
   try {
     const [nextProject, patches, inversePatches] = produceWithPatches(project, (draft) => {
       applySingleCommand(draft, parsed.data, createdIds, summaries);
+      draft.revision = (draft.revision ?? 1) + 1;
+      const invariantErrors = validateProjectInvariants(draft);
+      if (invariantErrors.length > 0) {
+        throw new Error(invariantErrors[0]);
+      }
     });
 
     return {

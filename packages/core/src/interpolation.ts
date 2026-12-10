@@ -26,7 +26,14 @@ export function applyEasing(ease: EasingName | undefined, t: number): number {
 }
 
 export function sortKeyframes(keys: Keyframe[]): Keyframe[] {
-  return [...keys].sort((a, b) => a.f - b.f);
+  let isSorted = true;
+  for (let i = 1; i < keys.length; i++) {
+    if (keys[i].f < keys[i - 1].f) {
+      isSorted = false;
+      break;
+    }
+  }
+  return isSorted ? keys : [...keys].sort((a, b) => a.f - b.f);
 }
 
 export function interpolateKeyframes(
@@ -94,5 +101,32 @@ export function evaluateLayerAtFrame(layer: Layer, frame: number): EvaluatedLaye
     width: getVal('width', layer.width),
     height: getVal('height', layer.height),
     reveal: clamp01(getVal('reveal', layer.reveal ?? 1) ?? 1),
+  };
+}
+
+export function evaluateLayerWorldState(
+  layer: Layer,
+  frame: number,
+  parent?: EvaluatedLayerState,
+): EvaluatedLayerState {
+  const local = evaluateLayerAtFrame(layer, frame);
+  if (!parent) return local;
+
+  const rad = (parent.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const sx = local.x * parent.scale;
+  const sy = local.y * parent.scale;
+
+  return {
+    active: parent.active && local.active,
+    x: parent.x + sx * cos - sy * sin,
+    y: parent.y + sx * sin + sy * cos,
+    scale: parent.scale * local.scale,
+    rotation: parent.rotation + local.rotation,
+    opacity: clamp01(parent.opacity * local.opacity),
+    width: local.width,
+    height: local.height,
+    reveal: local.reveal,
   };
 }

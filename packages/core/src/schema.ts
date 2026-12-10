@@ -210,27 +210,104 @@ export const ProjectSizeSchema = z.object({
   h: z.number().int().min(64).max(4320).default(1080),
 });
 
-export const ProjectSchema = z.object({
-  version: z.literal(1),
-  id: z.string().min(1).default('proj-default'),
-  name: z.string().min(1).default('Untitled Studio Project'),
-  fps: z.number().int().min(1).max(120).default(30),
-  size: ProjectSizeSchema.default({ w: 1920, h: 1080 }),
-  assets: z.record(z.string(), AssetSchema).default({}),
-  scenes: z.array(SceneSchema).min(1),
-});
+export const ProjectSchema = z
+  .object({
+    version: z.literal(1),
+    revision: z.number().int().min(1).default(1),
+    id: z.string().min(1).default('proj-default'),
+    name: z.string().min(1).default('Untitled Studio Project'),
+    fps: z.number().int().min(1).max(120).default(30),
+    size: ProjectSizeSchema.default({ w: 1920, h: 1080 }),
+    assets: z.record(z.string(), AssetSchema).default({}),
+    scenes: z.array(SceneSchema).min(1),
+  })
+  .superRefine((project, ctx) => {
+    const errors = validateProjectInvariants(project);
+    for (const err of errors) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: err,
+      });
+    }
+  });
 
 export type Project = z.infer<typeof ProjectSchema>;
 
+export class UnsupportedProjectVersionError extends Error {
+  readonly version: unknown;
+  constructor(version: unknown) {
+    super(`Unsupported project version: ${String(version)}. Only version 1 (and legacy v0) are supported.`);
+    this.name = 'UnsupportedProjectVersionError';
+    this.version = version;
+  }
+}
+
+function collectLayerInvariants(
+  layers: Layer[],
+  assets: Record<string, Asset>,
+  seenLayerIds: Set<string>,
+  errors: string[],
+): void {
+  for (const layer of layers) {
+    if (seenLayerIds.has(layer.id)) {
+      errors.push(`Duplicate layer ID "${layer.id}" found in project.`);
+    } else {
+      seenLayerIds.add(layer.id);
+    }
+
+    if (layer.end <= layer.start) {
+      errors.push(`Layer "${layer.id}" has invalid frame range (${layer.start}..${layer.end}).`);
+    }
+
+    if (layer.type === 'image' || layer.type === 'video' || layer.type === 'audio') {
+      const asset = assets[layer.assetId];
+      if (!asset) {
+        errors.push(`Layer "${layer.id}" references missing asset "${layer.assetId}".`);
+      } else if (asset.type !== layer.type) {
+        errors.push(
+          `Layer "${layer.id}" (${layer.type}) references asset "${layer.assetId}" of incompatible type (${asset.type}).`,
+        );
+      }
+    }
+
+    if (layer.type === 'group') {
+      collectLayerInvariants(layer.children, assets, seenLayerIds, errors);
+    }
+  }
+}
+
+export function validateProjectInvariants(project: {
+  assets: Record<string, Asset>;
+  scenes: Scene[];
+}): string[] {
+  const errors: string[] = [];
+  const seenSceneIds = new Set<string>();
+  const seenLayerIds = new Set<string>();
+
+  for (const scene of project.scenes) {
+    if (seenSceneIds.has(scene.id)) {
+      errors.push(`Duplicate scene ID "${scene.id}" found in project.`);
+    } else {
+      seenSceneIds.add(scene.id);
+    }
+    collectLayerInvariants(scene.layers, project.assets, seenLayerIds, errors);
+  }
+
+  return errors;
+}
+
 export function createId(prefix = 'id'): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  const ts = Date.now().toString(36).slice(-4);
-  return `${prefix}_${ts}${rand}`;
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}_${uuid}`;
 }
 
 export function createEmptyProject(name = 'Untitled Studio Project'): Project {
   return {
     version: 1,
+    revision: 1,
     id: createId('proj'),
     name,
     fps: 30,
@@ -249,20 +326,25 @@ export function createEmptyProject(name = 'Untitled Studio Project'): Project {
 }
 
 export function upgradeProject(raw: unknown): Project {
-  if (typeof raw !== 'object' || raw === null) {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error('Invalid project JSON: expected an object');
   }
   const obj = raw as Record<string, unknown>;
+  if (obj.version !== undefined && obj.version !== 0 && obj.version !== 1) {
+    throw new UnsupportedProjectVersionError(obj.version);
+  }
   const normalized = {
     version: 1,
+    revision: typeof obj.revision === 'number' && Number.isInteger(obj.revision) && obj.revision >= 1 ? obj.revision : 1,
     id: typeof obj.id === 'string' && obj.id ? obj.id : createId('proj'),
     name: typeof obj.name === 'string' && obj.name ? obj.name : 'Imported Project',
-    fps: typeof obj.fps === 'number' ? obj.fps : 30,
-    size: obj.size ?? { w: 1920, h: 1080 },
-    assets: obj.assets ?? {},
-    scenes: Array.isArray(obj.scenes) && obj.scenes.length > 0
-      ? obj.scenes
-      : [{ id: 's1', name: 'Scene 1', duration: 150, background: '#0f172a', layers: [] }],
+    fps: obj.fps === undefined ? 30 : obj.fps,
+    size: obj.size === undefined ? { w: 1920, h: 1080 } : obj.size,
+    assets: obj.assets === undefined ? {} : obj.assets,
+    scenes:
+      obj.scenes === undefined
+        ? [{ id: 's1', name: 'Scene 1', duration: 150, background: '#0f172a', layers: [] }]
+        : obj.scenes,
   };
   return ProjectSchema.parse(normalized);
 }

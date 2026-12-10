@@ -1,4 +1,4 @@
-import type { Asset, Project } from './schema.js';
+import { createId, type Asset, type Project } from './schema.js';
 
 function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -63,6 +63,7 @@ export const STUDIO_TEMPLATES: StudioTemplate[] = [
     description: 'Animated headline, accent card, and call-to-action with keyframes.',
     project: {
       version: 1,
+      revision: 1,
       id: 'proj_launch_intro',
       name: 'Product Launch Intro',
       fps: 30,
@@ -215,6 +216,7 @@ export const STUDIO_TEMPLATES: StudioTemplate[] = [
     description: '1080x1080 graphic design poster with bold typography and geometric shapes.',
     project: {
       version: 1,
+      revision: 1,
       id: 'proj_square_poster',
       name: 'Square Event Poster',
       fps: 30,
@@ -310,6 +312,7 @@ export const STUDIO_TEMPLATES: StudioTemplate[] = [
     description: '1080x1920 mobile story format with animated card and pop-in CTA.',
     project: {
       version: 1,
+      revision: 1,
       id: 'proj_vertical_reel',
       name: 'Vertical Story Reel',
       fps: 30,
@@ -399,3 +402,12 @@ export const STUDIO_TEMPLATES: StudioTemplate[] = [
     },
   },
 ];
+
+export function instantiateTemplate(templateId: string): Project | null {
+  const tpl = STUDIO_TEMPLATES.find((t) => t.id === templateId);
+  if (!tpl) return null;
+  const cloned = structuredClone(tpl.project);
+  cloned.id = createId('proj');
+  cloned.revision = 1;
+  return cloned;
+}
