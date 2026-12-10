@@ -82,7 +82,8 @@ export function RightPanel() {
   const setModel = useStudioStore((s) => s.setModel);
   const dispatchCommand = useStudioStore((s) => s.dispatchCommand);
   const sendChatMessage = useStudioStore((s) => s.sendChatMessage);
-  const undo = useStudioStore((s) => s.undo);
+  const cancelChatTurn = useStudioStore((s) => s.cancelChatTurn);
+  const undoHistoryEntry = useStudioStore((s) => s.undoHistoryEntry);
 
   const [chatInput, setChatInput] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -623,10 +624,10 @@ export function RightPanel() {
                     {msg.role === 'assistant' && <Bot className="w-3 h-3 text-sky-400" />}
                     {msg.role === 'user' ? 'You' : 'Studio AI'}
                   </span>
-                  {msg.canUndoTurn && (
+                  {msg.historyEntryId && (
                     <button
                       type="button"
-                      onClick={undo}
+                      onClick={() => undoHistoryEntry(msg.historyEntryId!)}
                       className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
                     >
                       <Undo2 className="w-3 h-3" />
@@ -669,8 +670,15 @@ export function RightPanel() {
             ))}
 
             {isChatLoading && (
-              <div className="rounded-xl p-2.5 text-xs bg-slate-800/60 border border-slate-700 text-sky-300 animate-pulse">
-                Thinking & calling studio tools...
+              <div className="rounded-xl p-2.5 text-xs bg-slate-800/60 border border-slate-700 text-sky-300 flex items-center justify-between gap-2">
+                <span className="animate-pulse">Thinking & calling studio tools...</span>
+                <button
+                  type="button"
+                  onClick={cancelChatTurn}
+                  className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[11px] text-slate-200"
+                >
+                  Cancel
+                </button>
               </div>
             )}
             <div ref={chatEndRef} />

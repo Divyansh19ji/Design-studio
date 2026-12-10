@@ -274,8 +274,6 @@ export function CanvasStage() {
   const setShowSafeMargins = useStudioStore((s) => s.setShowSafeMargins);
   const setSnapEnabled = useStudioStore((s) => s.setSnapEnabled);
   const setCanvasController = useStudioStore((s) => s.setCanvasController);
-  const setActiveScene = useStudioStore((s) => s.setActiveScene);
-  const setCurrentFrame = useStudioStore((s) => s.setCurrentFrame);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
@@ -324,7 +322,7 @@ export function CanvasStage() {
     tr.getLayer()?.batchDraw();
   }, [selectedLayerIds, activeScene.layers, currentFrame, displayScale]);
 
-  // Register canvas capture & export controller
+  // Register export controller (with guaranteed overlay restoration)
   useEffect(() => {
     const exportStage = (mimeType: 'image/png' | 'image/jpeg', quality = 0.92): string | undefined => {
       const stage = stageRef.current;
@@ -334,33 +332,25 @@ export function CanvasStage() {
         overlay.visible(false);
         overlay.getStage()?.batchDraw();
       }
-      const dataUrl = stage.toDataURL({
-        mimeType,
-        quality,
-        pixelRatio: 1 / displayScale,
-      });
-      if (overlay) {
-        overlay.visible(true);
-        overlay.getStage()?.batchDraw();
+      try {
+        return stage.toDataURL({
+          mimeType,
+          quality,
+          pixelRatio: 1 / displayScale,
+        });
+      } finally {
+        if (overlay) {
+          overlay.visible(true);
+          overlay.getStage()?.batchDraw();
+        }
       }
-      return dataUrl;
     };
 
     setCanvasController({
       exportImageDataUrl: exportStage,
-      capturePreviewDataUrl: async (sceneId, frame) => {
-        if (sceneId !== useStudioStore.getState().activeSceneId) {
-          setActiveScene(sceneId);
-        }
-        if (frame !== useStudioStore.getState().currentFrame) {
-          setCurrentFrame(frame);
-        }
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        return exportStage('image/png', 0.85);
-      },
     });
     return () => setCanvasController(null);
-  }, [displayScale, setCanvasController, setActiveScene, setCurrentFrame]);
+  }, [displayScale, setCanvasController]);
 
   const handleDragMoveSnap = (layer: Layer, x: number, y: number): { x: number; y: number } => {
     if (!snapEnabled) {

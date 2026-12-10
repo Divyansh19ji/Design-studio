@@ -61,7 +61,7 @@ export function TimelinePanel() {
         let next = state.currentFrame + steps;
         if (next > maxFrame) {
           if (state.loopPlayback) {
-            next = 0;
+            next = next % (maxFrame + 1);
           } else {
             state.setCurrentFrame(maxFrame);
             state.setIsPlaying(false);
@@ -249,15 +249,15 @@ export function TimelinePanel() {
             {/* Ruler */}
             <div
               ref={rulerRef}
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 scrubFromClientX(e.clientX);
-                const onMove = (ev: MouseEvent) => scrubFromClientX(ev.clientX);
+                const onMove = (ev: PointerEvent) => scrubFromClientX(ev.clientX);
                 const onUp = () => {
-                  window.removeEventListener('mousemove', onMove);
-                  window.removeEventListener('mouseup', onUp);
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
                 };
-                window.addEventListener('mousemove', onMove);
-                window.addEventListener('mouseup', onUp);
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
               }}
               className="h-6 border-b border-slate-800 bg-slate-900/80 relative cursor-ew-resize select-none"
             >
@@ -281,38 +281,33 @@ export function TimelinePanel() {
 
               return (
                 <div key={layer.id} className="h-8 border-b border-slate-800/70 relative flex items-center">
-                  {/* Clip bar (draggable horizontally to shift start/end) */}
+                  {/* Clip bar (draggable horizontally via Pointer Events to shift start, end, and keyframes) */}
                   <div
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       e.stopPropagation();
                       setSelectedLayers([layer.id]);
                       const startClientX = e.clientX;
-                      const origStart = layer.start;
-                      const origEnd = layer.end;
-                      const clipLen = origEnd - origStart;
                       let movedFrames = 0;
 
-                      const onMove = (ev: MouseEvent) => {
+                      const onMove = (ev: PointerEvent) => {
                         movedFrames = Math.round((ev.clientX - startClientX) / pxPerFrame);
                       };
                       const onUp = () => {
-                        window.removeEventListener('mousemove', onMove);
-                        window.removeEventListener('mouseup', onUp);
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
                         if (movedFrames !== 0) {
-                          const nextStart = Math.max(0, origStart + movedFrames);
-                          const nextEnd = nextStart + clipLen;
                           dispatchCommand(
                             {
-                              type: 'update_layer',
+                              type: 'shift_clip',
                               layerId: layer.id,
-                              props: { start: nextStart, end: nextEnd },
+                              deltaFrames: movedFrames,
                             },
                             `Shift clip "${layer.name ?? layer.id}"`,
                           );
                         }
                       };
-                      window.addEventListener('mousemove', onMove);
-                      window.addEventListener('mouseup', onUp);
+                      window.addEventListener('pointermove', onMove);
+                      window.addEventListener('pointerup', onUp);
                     }}
                     style={{ left: leftPx, width: widthPx }}
                     className={`absolute h-5 rounded flex items-center px-2 text-[11px] truncate cursor-grab active:cursor-grabbing border transition ${

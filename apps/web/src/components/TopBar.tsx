@@ -36,6 +36,9 @@ export function TopBar() {
   const redo = useStudioStore((s) => s.redo);
   const setActiveScene = useStudioStore((s) => s.setActiveScene);
   const loadProject = useStudioStore((s) => s.loadProject);
+  const saveProjectToServer = useStudioStore((s) => s.saveProjectToServer);
+  const saveStatus = useStudioStore((s) => s.saveStatus);
+  const saveError = useStudioStore((s) => s.saveError);
 
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [serverProjects, setServerProjects] = useState<
@@ -78,19 +81,9 @@ export function TopBar() {
 
   const handleSaveToServer = async () => {
     setServerStatusMsg('Saving...');
-    try {
-      const res = await fetch('/api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setServerStatusMsg('Saved to server!');
-      setTimeout(() => setServerStatusMsg(null), 2500);
-    } catch {
-      setServerStatusMsg('API offline (autosaved locally in IndexedDB)');
-      setTimeout(() => setServerStatusMsg(null), 3500);
-    }
+    const res = await saveProjectToServer();
+    setServerStatusMsg(res.message);
+    setTimeout(() => setServerStatusMsg(null), res.ok ? 2500 : 4500);
   };
 
   const handleOpenProjectsModal = async () => {
@@ -113,7 +106,7 @@ export function TopBar() {
       const res = await fetch(`/api/projects/${id}`);
       if (!res.ok) return;
       const data = (await res.json()) as { project: ReturnType<typeof upgradeProject> };
-      loadProject(upgradeProject(data.project));
+      loadProject(upgradeProject(data.project), { fromServer: true });
       setProjectsModalOpen(false);
     } catch {
       // ignore
@@ -239,7 +232,15 @@ export function TopBar() {
 
       {/* Right: Save, Load, Export, Help */}
       <div className="flex items-center gap-2 shrink-0">
-        {serverStatusMsg && <span className="text-xs text-sky-400 animate-pulse">{serverStatusMsg}</span>}
+        {serverStatusMsg ? (
+          <span className="text-xs text-sky-400 animate-pulse">{serverStatusMsg}</span>
+        ) : saveStatus === 'error' ? (
+          <span className="text-[11px] text-rose-400" title={saveError ?? undefined}>
+            Local save failed
+          </span>
+        ) : saveStatus === 'saved' ? (
+          <span className="text-[11px] text-emerald-400/80 hidden lg:inline">Saved</span>
+        ) : null}
 
         <ShortcutsDialog />
 
