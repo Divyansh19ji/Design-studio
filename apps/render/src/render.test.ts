@@ -15,16 +15,24 @@ describe('@studio/render planner', () => {
     ]);
   });
 
-  it('builds valid FFmpeg encoding arguments for MP4 export', () => {
+  it('rejects non-finite or non-positive chunk sizes', () => {
+    const project = structuredClone(STUDIO_TEMPLATES[0].project);
+    expect(() => buildRenderPlan(project, 0)).toThrow();
+    expect(() => buildRenderPlan(project, Number.NaN)).toThrow();
+    expect(() => buildRenderPlan(project, Number.POSITIVE_INFINITY)).toThrow();
+  });
+
+  it('builds valid FFmpeg encoding arguments with even-dimension padding for H.264', () => {
     const args = buildFfmpegEncodeArgs({
       inputPattern: 'frames/%06d.png',
       outputPath: 'out.mp4',
       fps: 30,
-      width: 1920,
-      height: 1080,
+      width: 1081,
+      height: 1921,
     });
     expect(args).toContain('-framerate');
     expect(args).toContain('libx264');
+    expect(args).toContain('scale=1081:1921:flags=lanczos,pad=ceil(iw/2)*2:ceil(ih/2)*2');
     expect(args[args.length - 1]).toBe('out.mp4');
   });
 });
