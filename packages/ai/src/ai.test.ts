@@ -114,4 +114,114 @@ describe('@studio/ai', () => {
     expect(turn.project.scenes[0].layers.length).toBeGreaterThanOrEqual(2);
     expect(turn.commandsApplied.some((c) => c.type === 'apply_preset')).toBe(true);
   });
+
+  it('preserves generated IDs across rounds without replay drift and undoes in one step', async () => {
+    const project = createEmptyProject();
+    let step = 0;
+    let createdLayerId = '';
+
+    const mockAdapter = {
+      provider: 'local' as const,
+      model: 'mock',
+      async generate(messages: Array<{ role: string; content: string; toolName?: string }>) {
+        step++;
+        if (step === 1) {
+          return {
+            text: '',
+            toolCalls: [
+              {
+                id: 'add_auto',
+                name: 'add_layer',
+                args: { sceneId: 's1', type: 'text', props: { text: 'Auto ID' } },
+              },
+            ],
+          };
+        }
+        if (step === 2) {
+          const lastTool = [...messages].reverse().find((m) => m.toolName === 'add_layer');
+          const parsed = JSON.parse(lastTool?.content ?? '{}') as { createdIds?: string[] };
+          createdLayerId = parsed.createdIds?.[0] ?? '';
+          return {
+            text: '',
+            toolCalls: [
+              {
+                id: 'upd_auto',
+                name: 'update_layer',
+                args: { layerId: createdLayerId, props: { x: 420 } },
+              },
+            ],
+          };
+        }
+        return { text: 'Updated auto-generated layer.', toolCalls: [] };
+      },
+    };
+
+    const turn = await runAgentTurn({
+      adapter: mockAdapter,
+      project,
+      activeSceneId: 's1',
+      selectedLayerIds: [],
+      currentFrame: 0,
+      userMessage: 'Add and move text',
+    });
+
+    expect(createdLayerId).toBeTruthy();
+    expect(turn.project.scenes[0].layers).toHaveLength(1);
+    expect(turn.project.scenes[0].layers[0].id).toBe(createdLayerId);
+    expect(turn.project.scenes[0].layers[0].x).toBe(420);
+
+    let history = createHistoryState();
+    history = pushHistoryEntry(history, {
+      label: 'AI multi-step',
+      patches: turn.patches,
+      inversePatches: turn.inversePatches,
+    });
+    const undone = undoHistory(turn.project, history);
+    expect(undone.project.scenes[0].layers).toHaveLength(0);
+    expect(undone.project.revision).toBe(project.revision);
+  });
+
+  it('reports explicit preview failure when capture returns no image and supports abort cancellation', async () => {
+    const project = createEmptyProject();
+    let step = 0;
+    const mockAdapter = {
+      provider: 'local' as const,
+      model: 'mock',
+      async generate() {
+        step++;
+        if (step === 1) {
+          return {
+            text: '',
+            toolCalls: [{ id: 'p1', name: 'render_preview', args: { sceneId: 's1', frame: 0 } }],
+          };
+        }
+        return { text: 'Done.', toolCalls: [] };
+      },
+    };
+
+    const turn = await runAgentTurn({
+      adapter: mockAdapter,
+      project,
+      activeSceneId: 's1',
+      selectedLayerIds: [],
+      currentFrame: 0,
+      userMessage: 'Render preview',
+      renderPreview: async () => ({ summary: 'empty' }),
+    });
+    expect(turn.toolTrace[0].ok).toBe(false);
+
+    const ac = new AbortController();
+    ac.abort(new Error('Cancelled by user'));
+    await expect(
+      runAgentTurn({
+        adapter: mockAdapter,
+        project,
+        activeSceneId: 's1',
+        selectedLayerIds: [],
+        currentFrame: 0,
+        userMessage: 'Aborted',
+        signal: ac.signal,
+      }),
+    ).rejects.toThrow('AI turn cancelled');
+  });
 });

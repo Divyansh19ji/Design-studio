@@ -38,6 +38,6 @@ export function buildChatContextPrompt(ctx: ChatContextInput): string {
     `- Selected Layer IDs: ${ctx.selectedLayerIds.length > 0 ? ctx.selectedLayerIds.join(', ') : 'none'}`,
     `- Scenes Summary: ${JSON.stringify(sceneSummaries)}`,
     ``,
-    `When you finish editing, call render_preview(sceneId, frame) if visual layout/text placement changed so you can verify there are no overlaps or off-screen text (max 2 preview checks).`,
+    `When you finish editing, call render_preview(sceneId, frame) if visual layout/text placement changed so you can verify there are no overlaps or off-screen text (max 3 preview checks).`,
   ].join('\n');
 }

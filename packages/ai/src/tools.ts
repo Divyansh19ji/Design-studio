@@ -12,6 +12,7 @@ import {
   type Layer,
   type Project,
 } from '@studio/core';
+import type { Patch } from 'immer';
 import { z } from 'zod';
 
 export interface StudioToolDefinition {
@@ -321,6 +322,8 @@ export interface ToolExecutionOutput {
   imageDataUrl?: string;
   mutatingCommand?: Command;
   nextProject?: Project;
+  patches?: Patch[];
+  inversePatches?: Patch[];
   createdIds?: string[];
 }
 
@@ -474,19 +477,38 @@ export async function executeStudioToolCall(
         };
       }
       if (hooks?.renderPreview) {
-        const preview = await hooks.renderPreview(project, sceneId, frame);
-        return {
-          toolCallId: toolCall.id,
-          name: toolCall.name,
-          ok: true,
-          imageDataUrl: preview.imageDataUrl,
-          result: {
-            sceneId,
-            frame,
-            summary: preview.summary,
-            hasImage: Boolean(preview.imageDataUrl),
-          },
-        };
+        try {
+          const preview = await hooks.renderPreview(project, sceneId, frame);
+          if (!preview.imageDataUrl) {
+            return {
+              toolCallId: toolCall.id,
+              name: toolCall.name,
+              ok: false,
+              result: { error: 'Preview capture returned no image.' },
+            };
+          }
+          return {
+            toolCallId: toolCall.id,
+            name: toolCall.name,
+            ok: true,
+            imageDataUrl: preview.imageDataUrl,
+            result: {
+              sceneId,
+              frame,
+              summary: preview.summary,
+              hasImage: true,
+            },
+          };
+        } catch (err) {
+          return {
+            toolCallId: toolCall.id,
+            name: toolCall.name,
+            ok: false,
+            result: {
+              error: err instanceof Error ? err.message : 'Preview capture failed',
+            },
+          };
+        }
       }
       return {
         toolCallId: toolCall.id,
@@ -550,6 +572,8 @@ export async function executeStudioToolCall(
         },
         mutatingCommand: command,
         nextProject: res.project,
+        patches: res.patches,
+        inversePatches: res.inversePatches,
         createdIds: res.createdIds,
       };
     }

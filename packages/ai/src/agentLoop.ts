@@ -1,4 +1,4 @@
-import { executeCommand, type Command, type Project } from '@studio/core';
+import type { Command, Project } from '@studio/core';
 import type { Patch } from 'immer';
 import { type AdapterMessage, type LLMAdapter } from './adapters.js';
 import { buildChatContextPrompt, STARTER_SYSTEM_PROMPT } from './prompts.js';
@@ -8,6 +8,8 @@ import {
   type RenderPreviewHook,
   type ToolCallInput,
 } from './tools.js';
+
+export const MAX_PREVIEW_ROUNDS = 3;
 
 export interface RunAgentTurnInput {
   adapter: LLMAdapter;
@@ -19,6 +21,7 @@ export interface RunAgentTurnInput {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   renderPreview?: RenderPreviewHook;
   maxRounds?: number;
+  signal?: AbortSignal;
 }
 
 export interface ToolTraceEntry {
@@ -43,6 +46,8 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<RunAgentTu
   const maxRounds = Math.min(6, Math.max(1, input.maxRounds ?? 4));
   let workingProject = input.project;
   const commandsApplied: Command[] = [];
+  const forwardPatches: Patch[] = [];
+  const inversePatchSteps: Patch[][] = [];
   const toolTrace: ToolTraceEntry[] = [];
   const previews: Array<{ sceneId: string; frame: number; imageDataUrl?: string }> = [];
   let previewCount = 0;
@@ -68,7 +73,13 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<RunAgentTu
   let finalText = '';
 
   for (let round = 0; round < maxRounds; round++) {
-    const response = await input.adapter.generate(messages, STUDIO_TOOLS);
+    if (input.signal?.aborted) {
+      throw new Error('AI turn cancelled');
+    }
+
+    const response = await input.adapter.generate(messages, STUDIO_TOOLS, {
+      signal: input.signal,
+    });
 
     if (response.toolCalls.length === 0) {
       finalText = response.text || 'Updated the project.';
@@ -82,11 +93,15 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<RunAgentTu
     });
 
     for (const tc of response.toolCalls) {
+      if (input.signal?.aborted) {
+        throw new Error('AI turn cancelled');
+      }
+
       if (tc.name === 'render_preview') {
         previewCount++;
-        if (previewCount > 3) {
+        if (previewCount > MAX_PREVIEW_ROUNDS) {
           const skipResult = {
-            error: 'Preview check limit (3 rounds) reached. Summarize your changes for the user now.',
+            error: `Preview check limit (${MAX_PREVIEW_ROUNDS} rounds) reached. Summarize your changes for the user now.`,
           };
           toolTrace.push({ round, call: tc, ok: false, result: skipResult });
           messages.push({
@@ -114,6 +129,10 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<RunAgentTu
       if (execOut.ok && execOut.nextProject && execOut.mutatingCommand) {
         workingProject = execOut.nextProject;
         commandsApplied.push(execOut.mutatingCommand);
+        if (execOut.patches && execOut.inversePatches) {
+          forwardPatches.push(...execOut.patches);
+          inversePatchSteps.push(execOut.inversePatches);
+        }
       }
 
       if (tc.name === 'render_preview' && execOut.ok) {
@@ -141,44 +160,15 @@ export async function runAgentTurn(input: RunAgentTurnInput): Promise<RunAgentTu
     }
   }
 
-  // Re-run all applied commands as a single batch on the original project
-  // so the caller gets one clean Immer patch pair (one undo step per message!).
-  if (commandsApplied.length === 0) {
-    return {
-      assistantMessage: finalText,
-      project: input.project,
-      patches: [],
-      inversePatches: [],
-      commandsApplied: [],
-      toolTrace,
-      previews,
-    };
-  }
-
-  const batchResult = executeCommand(input.project, {
-    type: 'batch',
-    label: `AI: ${input.userMessage.slice(0, 48)}`,
-    commands: commandsApplied,
-  });
-
-  if (!batchResult.ok) {
-    // Fallback: should not happen because each command already succeeded sequentially
-    return {
-      assistantMessage: finalText,
-      project: workingProject,
-      patches: [],
-      inversePatches: [],
-      commandsApplied,
-      toolTrace,
-      previews,
-    };
-  }
+  // Compose forward & inverse patches directly from the executed steps
+  // so generated layer IDs are preserved with zero replay drift.
+  const inversePatches = inversePatchSteps.reverse().flat();
 
   return {
     assistantMessage: finalText,
-    project: batchResult.project,
-    patches: batchResult.patches,
-    inversePatches: batchResult.inversePatches,
+    project: workingProject,
+    patches: forwardPatches,
+    inversePatches,
     commandsApplied,
     toolTrace,
     previews,

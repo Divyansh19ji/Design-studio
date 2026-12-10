@@ -22,13 +22,45 @@ export interface AdapterConfig {
   model?: string;
   apiKey?: string;
   baseUrl?: string;
+  timeoutMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+export interface GenerateOptions {
+  signal?: AbortSignal;
 }
 
 export interface LLMAdapter {
   provider: LLMProvider;
   model: string;
-  generate(messages: AdapterMessage[], tools: StudioToolDefinition[]): Promise<AdapterResponse>;
+  generate(
+    messages: AdapterMessage[],
+    tools: StudioToolDefinition[],
+    options?: GenerateOptions,
+  ): Promise<AdapterResponse>;
+}
+
+function createDeadlineSignal(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error(`LLM request timed out after ${timeoutMs}ms`)), timeoutMs);
+  const onAbort = () => ctrl.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      ctrl.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 export const DEFAULT_MODELS: Record<LLMProvider, string> = {
@@ -65,7 +97,7 @@ function createOpenAIAdapter(config: AdapterConfig, isOllama = false): LLMAdapte
   return {
     provider: isOllama ? 'ollama' : 'openai',
     model,
-    async generate(messages, tools) {
+    async generate(messages, tools, options) {
       const apiMessages: Array<Record<string, unknown>> = [];
       for (const msg of messages) {
         if (msg.role === 'assistant') {
@@ -139,11 +171,18 @@ function createOpenAIAdapter(config: AdapterConfig, isOllama = false): LLMAdapte
             tool_choice: 'auto',
           };
 
-      const res = await fetchFn(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
+      const { signal, cleanup } = createDeadlineSignal(config.timeoutMs ?? 30000, options?.signal);
+      let res: Response;
+      try {
+        res = await fetchFn(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        });
+      } finally {
+        cleanup();
+      }
 
       if (!res.ok) {
         const errText = await res.text();
@@ -191,7 +230,7 @@ function createGeminiAdapter(config: AdapterConfig): LLMAdapter {
   return {
     provider: 'gemini',
     model,
-    async generate(messages, tools) {
+    async generate(messages, tools, options) {
       if (!config.apiKey) {
         throw new Error('GEMINI_API_KEY is not configured on the server.');
       }
@@ -268,11 +307,18 @@ function createGeminiAdapter(config: AdapterConfig): LLMAdapter {
       const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(
         config.apiKey,
       )}`;
-      const res = await fetchFn(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+      const { signal, cleanup } = createDeadlineSignal(config.timeoutMs ?? 30000, options?.signal);
+      let res: Response;
+      try {
+        res = await fetchFn(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal,
+        });
+      } finally {
+        cleanup();
+      }
 
       if (!res.ok) {
         const errText = await res.text();
@@ -317,7 +363,7 @@ function createAnthropicAdapter(config: AdapterConfig): LLMAdapter {
   return {
     provider: 'anthropic',
     model,
-    async generate(messages, tools) {
+    async generate(messages, tools, options) {
       if (!config.apiKey) {
         throw new Error('ANTHROPIC_API_KEY is not configured on the server.');
       }
@@ -376,25 +422,32 @@ function createAnthropicAdapter(config: AdapterConfig): LLMAdapter {
         }
       }
 
-      const res = await fetchFn(`${baseUrl}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': config.apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 2048,
-          system: systemTexts.join('\n\n'),
-          messages: apiMessages,
-          tools: tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            input_schema: t.jsonSchema,
-          })),
-        }),
-      });
+      const { signal, cleanup } = createDeadlineSignal(config.timeoutMs ?? 30000, options?.signal);
+      let res: Response;
+      try {
+        res = await fetchFn(`${baseUrl}/v1/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': config.apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 2048,
+            system: systemTexts.join('\n\n'),
+            messages: apiMessages,
+            tools: tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              input_schema: t.jsonSchema,
+            })),
+          }),
+          signal,
+        });
+      } finally {
+        cleanup();
+      }
 
       if (!res.ok) {
         const errText = await res.text();
